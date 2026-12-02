@@ -39,6 +39,9 @@ async function loadGuideFiles(guidesDir = resolveGuidesDir()) {
     if (!GUIDE_EXTENSIONS.has(extension)) {
       continue;
     }
+    if (process.env.CLOUDFLARE_WORKER === "1" && extension === ".pdf") {
+      continue;
+    }
 
     const filePath = path.join(guidesDir, entry.name);
     const buffer = await fs.readFile(filePath);

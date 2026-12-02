@@ -13,7 +13,7 @@ function getOpenApi(req, res) {
       title: "Ishyiga Assistant Conversation API",
       version: "1.0.0",
       description:
-        "Read WhatsApp conversations and send a client message to the Ishyiga Assistant. Every conversation and message endpoint requires Authorization: Bearer <CONVERSATIONS_API_KEY>. Traffic is HTTPS on Railway.",
+        "Read WhatsApp conversations and send a client message to the Ishyiga Assistant. Every conversation and message endpoint requires Authorization: Bearer <CONVERSATIONS_API_KEY>. Traffic is HTTPS.",
     },
     servers: [{ url: baseUrl }],
     security: [{ bearerAuth: [] }],

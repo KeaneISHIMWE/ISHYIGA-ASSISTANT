@@ -1,0 +1,14 @@
+{
+  "name": "ishyiga",
+  "private": true,
+  "description": "Ishyiga WhatsApp assistant. The API is the Node server in backend/.",
+  "scripts": {
+    "build": "npm ci --prefix backend --omit=dev",
+    "start": "npm run start:prod --prefix backend",
+    "deploy": "wrangler deploy",
+    "dev:worker": "wrangler dev"
+  },
+  "devDependencies": {
+    "wrangler": "^4.50.0"
+  }
+}

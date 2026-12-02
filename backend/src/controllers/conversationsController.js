@@ -8,7 +8,7 @@ const {
   toConversationDetail,
   toStats,
   digitsOnly,
-  isUuid,
+  isConversationId,
 } = require("../services/dashboardService");
 
 async function loadConversationDetail(
@@ -58,7 +58,7 @@ async function getConversation(
   } = {}
 ) {
   const conversationId = req.params && req.params.id;
-  if (!isUuid(conversationId)) {
+  if (!isConversationId(conversationId)) {
     return res.status(400).json({ error: "Invalid conversation id" });
   }
 

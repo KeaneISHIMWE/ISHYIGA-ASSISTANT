@@ -309,6 +309,30 @@ describe("findOrCreateActiveConversation", () => {
     assert.deepEqual(calls, ["conv-closed"]);
   });
 
+  it("starts a new conversation when the previous one was closed with a timestamp", async () => {
+    const calls = [];
+    const result = await findOrCreateActiveConversation(
+      { customerId: "cust-1" },
+      {
+        findOpenByCustomerId: async () => null,
+        findLatestByCustomerId: async () => ({
+          id: "conv-closed",
+          status: "closed",
+          closed_at: "2026-11-20T08:00:00.000Z",
+        }),
+        reopenConversation: async () => {
+          throw new Error("closed conversations stay closed");
+        },
+        findOrCreateOpen: async () => {
+          calls.push("created");
+          return { id: "conv-new", status: "open" };
+        },
+      }
+    );
+    assert.equal(result.id, "conv-new");
+    assert.deepEqual(calls, ["created"]);
+  });
+
   it("keeps Client A and Client B conversations separate", async () => {
     const created = [];
     await persistInboundEvent(

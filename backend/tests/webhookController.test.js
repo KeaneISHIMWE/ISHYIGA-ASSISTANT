@@ -569,4 +569,30 @@ describe("processTextEvents", () => {
     assert.equal(results[0].sent, true);
     assert.equal(results[0].reply, FALLBACK_REPLY);
   });
+
+  it("records a rating without asking the model to reply", async () => {
+    const ratings = [];
+    const results = await processTextEvents(
+      [
+        {
+          kind: "rating",
+          messageId: "wamid.rate",
+          customerNumber: "250788880066",
+          message: "5 Excellent",
+          rating: 5,
+          ratingSource: "session",
+        },
+      ],
+      {
+        handleRating: async (event) => {
+          ratings.push(event.rating);
+        },
+        generateReplyFn: async () => {
+          throw new Error("a rating is not a new question");
+        },
+      }
+    );
+    assert.deepEqual(ratings, [5]);
+    assert.equal(results[0].skipped, "rating");
+  });
 });

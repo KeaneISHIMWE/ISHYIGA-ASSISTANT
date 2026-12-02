@@ -15,6 +15,7 @@ const {
   createOtpCode,
   assessOtp,
   withinCooldown,
+  sessionWindowOpen,
   OTP_TTL_MS,
 } = require("../services/aiStudio/otp");
 const {
@@ -25,8 +26,12 @@ const {
 } = require("../services/aiStudio/language");
 const { logger } = require("../utils/logger");
 
+const OPEN_ACCESS = true;
+
 const NEUTRAL =
   "If this WhatsApp number has conversations with the assistant, a verification code was sent. It expires in 5 minutes.";
+const WINDOW_CLOSED =
+  "WhatsApp will not deliver a code until you message Ishyiga Software. Open WhatsApp, send any message to +250 798 687 932, then request the code again.";
 
 function pepper() {
   return env.studioJwtSecret || env.conversationsApiKey || "";
@@ -109,6 +114,12 @@ async function requestOtp(req, res) {
     return res.json({ ok: true, message: NEUTRAL });
   }
 
+  const lastCustomerMessageAt = await aiStudio.lastCustomerMessageAt(customer.id);
+  if (!sessionWindowOpen(lastCustomerMessageAt)) {
+    logger.info("AI Studio OTP skipped because the WhatsApp window is closed");
+    return res.status(409).json({ error: WINDOW_CLOSED });
+  }
+
   const latest = await aiStudio.latestOtp(customer.id);
   if (latest && !latest.verified_at && withinCooldown(latest.created_at)) {
     return res.status(429).json({ error: "Wait a minute before requesting another code." });
@@ -123,7 +134,7 @@ async function requestOtp(req, res) {
   });
   const sent = await sendTextMessage({
     to: customer.whatsapp_number || phone,
-    body: `Ishyiga AI Studio code: ${code}. It expires in 5 minutes. Do not share it.`,
+    body: `New AI Studio code: ${code}. It expires in 5 minutes. Do not share it.`,
   });
   if (!sent.ok) {
     logger.error("AI Studio OTP was not delivered", { reason: sent.error || "send_failed" });
@@ -168,7 +179,22 @@ function logout(_req, res) {
   return res.json({ ok: true });
 }
 
+function presentConversation(row) {
+  return {
+    id: row.id,
+    title: (row.title || "Conversation").slice(0, 80),
+    customerName: row.customer_name || "",
+    phone: row.whatsapp_number || "",
+    status: row.status,
+    updatedAt: row.last_activity_at || row.updated_at,
+    assistantMessages: row.assistant_messages,
+  };
+}
+
 async function me(req, res) {
+  if (OPEN_ACCESS) {
+    return res.json({ open: true, user: null });
+  }
   const customerId = requireLearner(req, res);
   if (!customerId) {
     return undefined;
@@ -188,32 +214,36 @@ async function me(req, res) {
 }
 
 async function overview(req, res) {
+  if (OPEN_ACCESS) {
+    return res.json({ stats: await aiStudio.overviewAll() });
+  }
   const customerId = requireLearner(req, res);
   if (!customerId) return undefined;
   return res.json({ stats: await aiStudio.overview(customerId) });
 }
 
 async function conversations(req, res) {
-  const customerId = requireLearner(req, res);
-  if (!customerId) return undefined;
   const q = String(req.query.q || "").trim().slice(0, 80);
   const offset = Math.max(0, Number(req.query.offset) || 0);
+  if (OPEN_ACCESS) {
+    const rows = await aiStudio.listAllConversations({ q, offset, limit: 100 });
+    return res.json({ conversations: rows.map(presentConversation) });
+  }
+  const customerId = requireLearner(req, res);
+  if (!customerId) return undefined;
   const rows = await aiStudio.listConversations(customerId, { q, offset, limit: 30 });
-  return res.json({
-    conversations: rows.map((row) => ({
-      id: row.id,
-      title: (row.title || "Conversation").slice(0, 80),
-      status: row.status,
-      updatedAt: row.last_activity_at || row.updated_at,
-      assistantMessages: row.assistant_messages,
-    })),
-  });
+  return res.json({ conversations: rows.map(presentConversation) });
 }
 
 async function messages(req, res) {
-  const customerId = requireLearner(req, res);
-  if (!customerId) return undefined;
-  const rows = await aiStudio.listMessages(customerId, req.params.id);
+  const rows = OPEN_ACCESS
+    ? await aiStudio.listMessagesOpen(req.params.id)
+    : await (async () => {
+        const customerId = requireLearner(req, res);
+        if (!customerId) return undefined;
+        return aiStudio.listMessages(customerId, req.params.id);
+      })();
+  if (rows === undefined) return undefined;
   if (!rows) {
     return res.status(404).json({ error: "Conversation not found." });
   }
@@ -285,19 +315,39 @@ async function analyzeCorrection(text) {
 }
 
 async function createCorrection(req, res) {
-  const customerId = requireLearner(req, res);
-  if (!customerId) return undefined;
   const messageId = req.body && req.body.messageId;
-  const correction = String((req.body && req.body.correction) || "").trim();
-  const explanation = String((req.body && req.body.explanation) || "").trim();
-  if (!messageId || correction.length < 3) {
+  let customerId = learnerFrom(req);
+  if (OPEN_ACCESS) {
+    const message = await aiStudio.assistantMessageById(messageId);
+    customerId = message && message.customer_id;
+  }
+  if (!customerId) {
+    if (!OPEN_ACCESS) {
+      requireLearner(req, res);
+    } else {
+      res.status(404).json({ error: "That assistant reply cannot be corrected." });
+    }
+    return undefined;
+  }
+  return saveCorrection(res, {
+    customerId,
+    messageId,
+    correction: req.body && req.body.correction,
+    explanation: req.body && req.body.explanation,
+  });
+}
+
+async function saveCorrection(res, { customerId, messageId, correction, explanation }) {
+  const text = String(correction || "").trim();
+  const note = String(explanation || "").trim();
+  if (!messageId || text.length < 3) {
     return res.status(400).json({ error: "Write the correction before submitting." });
   }
   const message = await aiStudio.assistantMessageForCustomer(customerId, messageId);
   if (!message || message.sender_type !== "assistant") {
     return res.status(404).json({ error: "That assistant reply cannot be corrected." });
   }
-  const analysis = await analyzeCorrection(`${correction}\n${explanation}`);
+  const analysis = await analyzeCorrection(`${text}\n${note}`);
   if (analysis.sensitive) {
     return res.status(400).json({
       error: "Remove passwords, codes, and other private secrets before submitting.",
@@ -313,9 +363,9 @@ async function createCorrection(req, res) {
     messageId: message.id,
     question,
     response: message.message,
-    correction,
+    correction: text,
     normalized: analysis.normalizedEnglish,
-    explanation,
+    explanation: note,
     language: analysis.language,
     personal: analysis.personal,
   });
@@ -336,7 +386,7 @@ async function createCorrection(req, res) {
       title: analysis.title,
       description: analysis.normalizedEnglish,
       category: analysis.category,
-      original: correction,
+      original: text,
       normalized: analysis.normalizedEnglish,
       correctionId: saved.id,
       scope: "global",
@@ -347,12 +397,18 @@ async function createCorrection(req, res) {
 }
 
 async function corrections(req, res) {
+  if (OPEN_ACCESS) {
+    return res.json({ corrections: await aiStudio.listAllCorrections() });
+  }
   const customerId = requireLearner(req, res);
   if (!customerId) return undefined;
   return res.json({ corrections: await aiStudio.listCorrections(customerId) });
 }
 
 async function memories(req, res) {
+  if (OPEN_ACCESS) {
+    return res.json({ memories: [] });
+  }
   const customerId = requireLearner(req, res);
   if (!customerId) return undefined;
   return res.json({ memories: await aiStudio.listMemories(customerId) });

@@ -1,6 +1,7 @@
 const OpenAI = require("openai");
 const { env } = require("../config/env");
 const { logger } = require("../utils/logger");
+const { noteModelUsage } = require("./analytics/tokenUsage");
 const conversationModel = require("../models/conversation");
 const messageModel = require("../models/message");
 
@@ -154,6 +155,7 @@ async function summarizeConversation({
       { timeout: REQUEST_TIMEOUT_MS }
     );
 
+    await noteModelUsage("memory", response, { model: env.openaiModel });
     const summary = extractSummaryText(response);
     return summary ? summary.slice(0, MAX_SUMMARY_CHARS) : fallback;
   } catch (_error) {

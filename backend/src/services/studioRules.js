@@ -53,8 +53,9 @@ function decideRole(userCount) {
 }
 
 function validateContribution(body = {}, { partial = false } = {}) {
-  const type = String(body.type || "").trim();
-  if (!TYPES.includes(type) && !partial) {
+  const requested = String(body.type || "").trim();
+  const type = TYPES.includes(requested) ? requested : "QUESTION_ANSWER";
+  if (requested && !TYPES.includes(requested) && !partial) {
     return "Choose a contribution type";
   }
 
@@ -78,23 +79,14 @@ function validateContribution(body = {}, { partial = false } = {}) {
     encountered: clean(body.encountered, 4000) || null,
   };
 
-  if (!record.title) {
-    return "Title is required";
+  if (!record.title && record.encountered) {
+    record.title = record.encountered.split("\n")[0].trim().slice(0, 180);
   }
 
-  if (type === "SYSTEM_PROMPT" && !record.systemPrompt) {
-    return "System prompt is required";
+  if (!record.title) {
+    return "Describe the question or problem you are trying to solve";
   }
-  if (type === "QUESTION_ANSWER" && (!record.question || !record.answer)) {
-    return "Question and answer are required";
-  }
-  if (type === "FEATURE_WORKFLOW" && (!record.description || !record.steps)) {
-    return "Description and step-by-step procedure are required";
-  }
-  if (type === "TROUBLESHOOTING" && (!record.question || !record.solution)) {
-    return "Problem and solution are required";
-  }
-  if (!record.encountered) {
+  if (!partial && !record.encountered) {
     return "Describe the question or problem you are trying to solve";
   }
 

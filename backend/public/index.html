@@ -37,8 +37,10 @@
 
     header {
       display: flex;
+      flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
+      gap: 12px;
       padding: 16px 22px;
       background: var(--navy);
       border-bottom: 2px solid var(--gold);
@@ -58,6 +60,7 @@
 
     .live {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 8px;
       color: var(--muted);
@@ -290,19 +293,11 @@
     @media (max-width: 720px) {
       .stats { grid-template-columns: repeat(2, 1fr); }
       .workspace { grid-template-columns: 1fr; }
+      .live { width: 100%; }
     }
   </style>
 </head>
 <body>
-  <div id="gate">
-    <form id="gateForm">
-      <h2 style="margin:0 0 8px">Conversations are protected</h2>
-      <p style="color:var(--muted);margin:0 0 8px">Enter the conversation API key. Only people with this key can load chats.</p>
-      <input id="apiKeyInput" type="password" autocomplete="current-password" placeholder="CONVERSATIONS_API_KEY" />
-      <button type="submit">Unlock</button>
-      <p id="gateError"></p>
-    </form>
-  </div>
   <div class="app">
     <header>
       <div>
@@ -310,6 +305,9 @@
         <p>Live WhatsApp conversations — every inbound and outbound message</p>
       </div>
       <div class="live">
+        <label style="font-size:12px;color:#93a0b4">From <input id="exportStart" type="date" style="background:#112033;color:#e8eef6;border:1px solid #1e334d;border-radius:6px;padding:4px"></label>
+        <label style="font-size:12px;color:#93a0b4">To <input id="exportEnd" type="date" style="background:#112033;color:#e8eef6;border:1px solid #1e334d;border-radius:6px;padding:4px"></label>
+        <button id="exportReport" type="button" style="background:#c4a35a;color:#1a1406;border:0;border-radius:8px;padding:6px 10px;font-weight:700;cursor:pointer">Open report</button>
         <a href="/docs/" style="color:#d6b15a;text-decoration:none;margin-right:14px">API docs</a>
         <span class="dot"></span><span id="updated">Loading…</span>
       </div>
@@ -340,7 +338,6 @@
   </div>
 
   <script>
-    const KEY_STORAGE = "ishyiga.conversationsApiKey";
     const state = {
       conversations: [],
       selectedId: null,
@@ -349,26 +346,8 @@
       query: "",
     };
 
-    function getApiKey() {
-      return sessionStorage.getItem(KEY_STORAGE) || "";
-    }
-
     function apiFetch(url) {
-      return fetch(url, {
-        headers: {
-          Authorization: `Bearer ${getApiKey()}`,
-        },
-      });
-    }
-
-    function showGate(message) {
-      document.getElementById("gate").classList.add("open");
-      document.getElementById("gateError").textContent = message || "";
-    }
-
-    function hideGate() {
-      document.getElementById("gate").classList.remove("open");
-      document.getElementById("gateError").textContent = "";
+      return fetch(url);
     }
 
     const flowSteps = [
@@ -392,6 +371,14 @@
     function formatTime(value) {
       if (!value) return "—";
       return new Date(value).toLocaleString();
+    }
+
+    function maskNumber(value) {
+      const digits = String(value || "").replace(/\D/g, "");
+      const national = digits.startsWith("250") ? digits.slice(3) : digits;
+      if (national.length < 6) return "Not recorded";
+      const country = digits.startsWith("250") ? "+250" : "+";
+      return `${country} ${national.slice(0, 2)}•••${national.slice(-4)}`;
     }
 
     function preview(text) {
@@ -437,7 +424,7 @@
             <span class="name">${item.customer.name || "Unknown client"}</span>
             <span class="badge">${item.status}</span>
           </div>
-          <div class="preview">+${item.customer.whatsappNumber || ""} · ${preview(item.lastMessage)}</div>
+          <div class="preview">${maskNumber(item.customer.whatsappNumber)} · ${preview(item.lastMessage)}</div>
           <div class="preview">${item.counts.inbound} in · ${item.counts.outbound} out · ${formatTime(item.lastMessageAt || item.updatedAt)}</div>
         </button>
       `).join("");
@@ -461,7 +448,7 @@
       head.innerHTML = `
         <strong>${conversation.customer.name || "Unknown client"}</strong>
         <p style="margin:4px 0 0;color:var(--muted);font-size:13px">
-          +${conversation.customer.whatsappNumber} · ${conversation.counts.messages} messages
+          ${maskNumber(conversation.customer.whatsappNumber)} · ${conversation.counts.messages} messages
         </p>
       `;
 
@@ -527,7 +514,7 @@
         <section>
           <h2>Customer</h2>
           ${kv("Name", conversation.customer.name)}
-          ${kv("WhatsApp number", conversation.customer.whatsappNumber)}
+          ${kv("WhatsApp number", maskNumber(conversation.customer.whatsappNumber))}
           ${kv("Customer id", conversation.customer.id)}
           ${kv("Customer since", formatTime(conversation.customer.createdAt))}
         </section>
@@ -573,10 +560,6 @@
       state.selectedMessageId = null;
       renderInbox();
       const response = await apiFetch(`/api/conversations/${id}`);
-      if (response.status === 401 || response.status === 503) {
-        showGate("The API key was rejected.");
-        return;
-      }
       const data = await response.json();
       state.conversation = data.conversation || null;
       if (state.conversation && state.conversation.messages.length) {
@@ -592,10 +575,6 @@
         apiFetch("/api/dashboard"),
         apiFetch("/api/conversations"),
       ]);
-      if (dashboardRes.status === 401 || dashboardRes.status === 503) {
-        showGate("Enter the conversation API key to load chats.");
-        throw new Error("unauthorized");
-      }
       const dashboard = await dashboardRes.json();
       const conversations = await conversationsRes.json();
       renderStats(dashboard.stats);
@@ -610,43 +589,35 @@
       }
       renderThread();
       renderDetails();
-      document.getElementById("updated").textContent = `Updated ${new Date().toLocaleTimeString()}`;
+      const status = document.getElementById("updated");
+      const current = status.textContent || "";
+      if (!current || current === "Loading…" || current.startsWith("Updated")) {
+        status.textContent = `Updated ${new Date().toLocaleTimeString()}`;
+      }
     }
+
+    document.getElementById("exportReport").addEventListener("click", () => {
+      const startDate = document.getElementById("exportStart").value;
+      const endDate = document.getElementById("exportEnd").value;
+      if (!startDate || !endDate) {
+        document.getElementById("updated").textContent = "Choose a start and end date";
+        return;
+      }
+      const reportUrl = `/report?startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`;
+      window.location.href = reportUrl;
+    });
 
     document.getElementById("search").addEventListener("input", (event) => {
       state.query = event.target.value;
       renderInbox();
     });
 
-    document.getElementById("gateForm").addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const key = document.getElementById("apiKeyInput").value.trim();
-      if (!key) {
-        showGate("The API key is required.");
-        return;
-      }
-      sessionStorage.setItem(KEY_STORAGE, key);
-      try {
-        await refresh();
-        hideGate();
-      } catch (_error) {
-        document.getElementById("updated").textContent = "Could not load dashboard";
-      }
-    });
-
     renderFlow();
     renderDetails();
-    if (!getApiKey()) {
-      showGate("Enter the conversation API key to load chats.");
-    } else {
-      refresh().catch(() => {
-        document.getElementById("updated").textContent = "Could not load dashboard";
-      });
-    }
+    refresh().catch(() => {
+      document.getElementById("updated").textContent = "Could not load dashboard";
+    });
     setInterval(() => {
-      if (!getApiKey() || document.getElementById("gate").classList.contains("open")) {
-        return;
-      }
       refresh().catch(() => {});
     }, 5000);
   </script>

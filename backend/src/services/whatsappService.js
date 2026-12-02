@@ -1,6 +1,7 @@
 const { env } = require("../config/env");
 const { logger } = require("../utils/logger");
 const { safeEqual, sha256HmacHex } = require("../utils/crypto");
+const { refreshQualityIfStale } = require("./whatsappQuality");
 
 const WHATSAPP_OBJECT = "whatsapp_business_account";
 const MESSAGES_FIELD = "messages";
@@ -103,12 +104,62 @@ function extractInboundContent(message) {
     };
   }
 
+  const rating = extractRating(message);
+  if (rating) {
+    return {
+      kind: "rating",
+      message: rating.label,
+      mediaId: null,
+      mimeType: null,
+      rating: rating.score,
+      ratingSource: rating.source,
+    };
+  }
+
   return {
     kind: "unsupported",
     message: null,
     mediaId: null,
     mimeType: null,
   };
+}
+
+function scoreFromLabel(value) {
+  const match = String(value || "").match(/\b([1-5])\b/);
+  if (!match) {
+    return null;
+  }
+  return Number(match[1]);
+}
+
+function extractRating(message) {
+  if (!message || typeof message !== "object") {
+    return null;
+  }
+  if (message.type === "interactive" && message.interactive) {
+    const reply = message.interactive.list_reply || message.interactive.button_reply;
+    const score = scoreFromLabel(reply && (reply.title || reply.id));
+    if (!score) {
+      return null;
+    }
+    return {
+      score,
+      label: String((reply && (reply.title || reply.id)) || score),
+      source: message.interactive.list_reply ? "session" : "template",
+    };
+  }
+  if (message.type === "button" && message.button) {
+    const score = scoreFromLabel(message.button.text || message.button.payload);
+    if (!score) {
+      return null;
+    }
+    return {
+      score,
+      label: String(message.button.text || message.button.payload || score),
+      source: "template",
+    };
+  }
+  return null;
 }
 
 function digitsOnly(value) {
@@ -169,6 +220,18 @@ function processIncomingMessage(payload) {
           ])
       );
 
+      const statuses = Array.isArray(change.value.statuses) ? change.value.statuses : [];
+      for (const status of statuses) {
+        if (!status || status.status !== "failed") {
+          continue;
+        }
+        const failure = Array.isArray(status.errors) && status.errors[0] ? status.errors[0] : {};
+        logger.error("WhatsApp delivery failed", {
+          code: failure.code || null,
+          title: typeof failure.title === "string" ? failure.title.slice(0, 80) : null,
+        });
+      }
+
       const inboundMessages = Array.isArray(change.value.messages)
         ? change.value.messages
         : [];
@@ -201,6 +264,8 @@ function processIncomingMessage(payload) {
           message: inbound.message,
           mediaId: inbound.mediaId,
           mimeType: inbound.mimeType,
+          rating: inbound.rating || null,
+          ratingSource: inbound.ratingSource || null,
         });
       }
     }
@@ -356,6 +421,7 @@ async function sendTextMessage({
   accessToken = env.whatsappAccessToken,
   phoneNumberId = env.whatsappPhoneNumberId,
   apiVersion = env.whatsappApiVersion,
+  checkQuality,
 } = {}) {
   if (typeof to !== "string" || !to.trim() || typeof body !== "string" || !body.trim()) {
     logger.error("WhatsApp send failed", { reason: "invalid_input" });
@@ -365,6 +431,31 @@ async function sendTextMessage({
   if (!accessToken || !phoneNumberId) {
     logger.error("WhatsApp send failed", { reason: "not_configured" });
     return { ok: false, error: "not_configured" };
+  }
+
+  const runQualityCheck = checkQuality ?? fetchFn === fetch;
+  if (runQualityCheck) {
+    const quality = await refreshQualityIfStale({
+      accessToken,
+      phoneNumberId,
+      apiVersion,
+    });
+    if (!quality.sending) {
+      const recipient = to.trim();
+      logger.error("WhatsApp send paused", {
+        reason: quality.pausedReason,
+        qualityRating: quality.qualityRating,
+        qualityColor: quality.qualityColor,
+        customer: maskPhoneNumber(recipient),
+      });
+      return {
+        ok: false,
+        error: "quality_paused",
+        qualityRating: quality.qualityCode,
+        qualityColor: quality.qualityColor,
+        pausedReason: quality.pausedReason,
+      };
+    }
   }
 
   const recipient = to.trim();
@@ -544,6 +635,151 @@ async function markReadAndShowTyping({
   });
 }
 
+function readWebhookSignals(payload) {
+  const deliveries = [];
+  const templateUpdates = [];
+  const entries = payload && Array.isArray(payload.entry) ? payload.entry : [];
+  for (const entry of entries) {
+    const changes = entry && Array.isArray(entry.changes) ? entry.changes : [];
+    for (const change of changes) {
+      if (!change || !change.value) {
+        continue;
+      }
+      if (change.field === "message_template_status_update") {
+        templateUpdates.push({
+          name: change.value.message_template_name || null,
+          language: change.value.message_template_language || null,
+          event: change.value.event || null,
+          reason: change.value.reason || null,
+        });
+      }
+      const statuses = Array.isArray(change.value.statuses) ? change.value.statuses : [];
+      for (const status of statuses) {
+        if (!status || !status.id || !status.status) {
+          continue;
+        }
+        deliveries.push({
+          id: status.id,
+          status: status.status,
+          timestamp: status.timestamp || null,
+          recipient: status.recipient_id || null,
+        });
+      }
+    }
+  }
+  return { deliveries, templateUpdates };
+}
+
+async function sendCloudPayload({
+  payload,
+  fetchFn = fetch,
+  accessToken = env.whatsappAccessToken,
+  phoneNumberId = env.whatsappPhoneNumberId,
+  apiVersion = env.whatsappApiVersion,
+  logLabel = "WhatsApp send",
+} = {}) {
+  if (!accessToken || !phoneNumberId) {
+    return { ok: false, error: "not_configured" };
+  }
+  const url = getMessagesUrl(apiVersion, phoneNumberId);
+  async function postOnce(attempt) {
+    try {
+      const response = await fetchFn(url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+      });
+      if (!response.ok) {
+        const reason = classifyWhatsAppSendError(null, response.status);
+        logger.error(`${logLabel} failed`, { reason, status: response.status, attempt });
+        return { ok: false, error: reason, status: response.status };
+      }
+      const data = await response.json();
+      const outboundId =
+        data && data.messages && data.messages[0] && data.messages[0].id
+          ? data.messages[0].id
+          : null;
+      return { ok: true, outboundId };
+    } catch (error) {
+      const reason = classifyWhatsAppSendError(error, error.status);
+      logger.error(`${logLabel} failed`, { reason, attempt });
+      return { ok: false, error: reason };
+    }
+  }
+  const first = await postOnce(1);
+  if (first.ok || !isRetryableSendResult(first)) {
+    return first;
+  }
+  return postOnce(2);
+}
+
+function satisfactionListPayload(to) {
+  return {
+    messaging_product: "whatsapp",
+    recipient_type: "individual",
+    to,
+    type: "interactive",
+    interactive: {
+      type: "list",
+      body: {
+        text: "How would you rate that conversation with Ishyiga support?",
+      },
+      action: {
+        button: "Rate",
+        sections: [
+          {
+            title: "Score",
+            rows: [
+              { id: "rating_1", title: "1 Very Poor" },
+              { id: "rating_2", title: "2 Poor" },
+              { id: "rating_3", title: "3 Okay" },
+              { id: "rating_4", title: "4 Good" },
+              { id: "rating_5", title: "5 Excellent" },
+            ],
+          },
+        ],
+      },
+    },
+  };
+}
+
+function satisfactionTemplatePayload(to, name, language) {
+  return {
+    messaging_product: "whatsapp",
+    recipient_type: "individual",
+    to,
+    type: "template",
+    template: {
+      name,
+      language: { code: language },
+    },
+  };
+}
+
+async function sendSatisfactionList(options) {
+  return sendCloudPayload({
+    ...options,
+    payload: satisfactionListPayload(options.to),
+    logLabel: "WhatsApp satisfaction list",
+  });
+}
+
+async function sendSatisfactionTemplate(options) {
+  return sendCloudPayload({
+    ...options,
+    payload: satisfactionTemplatePayload(
+      options.to,
+      options.name,
+      options.language
+    ),
+    logLabel: "WhatsApp satisfaction template",
+  });
+}
+
 function logProcessedEvents(events) {
   for (const event of events) {
     logger.info("WhatsApp message received", {
@@ -582,4 +818,11 @@ module.exports = {
   MAX_IMAGE_BYTES,
   isOwnBusinessMessage,
   isStaleInbound,
+  extractRating,
+  readWebhookSignals,
+  sendCloudPayload,
+  sendSatisfactionList,
+  sendSatisfactionTemplate,
+  satisfactionListPayload,
+  satisfactionTemplatePayload,
 };

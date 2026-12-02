@@ -51,7 +51,7 @@ async function findOrCreateActiveConversation(
   const latest = findLatestByCustomerId
     ? await findLatestByCustomerId(customerId)
     : null;
-  if (latest && latest.status === "closed") {
+  if (latest && latest.status === "closed" && !latest.closed_at) {
     try {
       const reopened = await reopenConversation(latest.id);
       if (reopened) {
@@ -187,6 +187,7 @@ async function persistInboundEvent(
   } catch (error) {
     logger.error("Inbound persist failed", {
       customer: maskPhoneNumber(event.customerNumber),
+      message: error && error.message ? String(error.message).slice(0, 180) : "",
     });
     return { ok: false, error: "persist_failed" };
   }

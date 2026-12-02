@@ -40,11 +40,11 @@ async function findByPhone(whatsappNumber) {
     `
       SELECT id, whatsapp_number, name, created_at, updated_at
       FROM customers
-      WHERE regexp_replace(whatsapp_number, '\\D', '', 'g') = ANY($1::text[])
+      WHERE whatsapp_digits IN (${candidates.map((_, index) => `$${index + 1}`).join(", ")})
       ORDER BY updated_at DESC
       LIMIT 1
     `,
-    [candidates]
+    candidates
   );
 
   return result.rows[0] || null;
@@ -53,11 +53,11 @@ async function findByPhone(whatsappNumber) {
 async function create({ whatsappNumber, name = null }) {
   const result = await pool.query(
     `
-      INSERT INTO customers (whatsapp_number, name)
-      VALUES ($1, $2)
+      INSERT INTO customers (whatsapp_number, whatsapp_digits, name)
+      VALUES ($1, $2, $3)
       RETURNING id, whatsapp_number, name, created_at, updated_at
     `,
-    [whatsappNumber, name]
+    [whatsappNumber, String(whatsappNumber || "").replace(/\D/g, ""), name]
   );
 
   return result.rows[0];

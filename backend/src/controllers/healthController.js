@@ -5,6 +5,10 @@ const {
 const { env } = require("../config/env");
 const { isIshyigaMysqlConfigured } = require("../config/ishyigaMysql");
 const { guideIndexStats } = require("../guides");
+const {
+  getQualityReport,
+  refreshQualityIfStale,
+} = require("../services/whatsappQuality");
 
 async function getHealth(_req, res) {
   const connection = await checkDatabaseConnection();
@@ -33,7 +37,13 @@ async function getHealth(_req, res) {
       conversationsApiProtected: Boolean(env.conversationsApiKey),
       guidesIndexed: guideIndexStats().chunks,
     },
+    whatsappQuality: getQualityReport(),
   });
 }
 
-module.exports = { getHealth };
+async function getWhatsAppQuality(_req, res) {
+  const report = await refreshQualityIfStale();
+  res.status(200).json(report);
+}
+
+module.exports = { getHealth, getWhatsAppQuality };

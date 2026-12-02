@@ -12,6 +12,9 @@ const { openapiRouter } = require("./routes/openapi");
 const { studioRouter } = require("./routes/studio");
 const { accountRouter } = require("./routes/account");
 const { aiStudioRouter } = require("./routes/aiStudio");
+const { analyticsRouter } = require("./routes/analytics");
+const { reportsRouter } = require("./routes/reports");
+const { githubRouter } = require("./routes/github");
 
 const app = express();
 
@@ -38,8 +41,13 @@ app.use("/api/openapi.json", openapiRouter);
 app.use("/api/studio", studioRouter);
 app.use("/api/account", accountRouter);
 app.use("/api/ai-studio", aiStudioRouter);
+app.use("/api/analytics", analyticsRouter);
+app.use("/api/reports", reportsRouter);
+app.use("/api/integrations/github", githubRouter);
 app.use("/webhook", webhookRouter);
-app.use(express.static(path.join(__dirname, "../public")));
+if (process.env.CLOUDFLARE_WORKER !== "1" || process.env.ANALYTICS_PREVIEW === "1") {
+  app.use(express.static(path.join(__dirname, "../public"), { extensions: ["html"] }));
+}
 
 app.use((req, res) => {
   res.status(404).json({

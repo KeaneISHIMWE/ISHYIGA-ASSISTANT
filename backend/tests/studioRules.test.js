@@ -25,16 +25,17 @@ describe("studio registration rules", () => {
 });
 
 describe("studio contributions", () => {
-  it("requires the fields for each type", () => {
-    assert.equal(validateContribution({ type: "QUESTION_ANSWER", title: "Add customer" }), "Question and answer are required");
+  it("accepts a contribution that starts with the problem", () => {
+    assert.equal(
+      validateContribution({ type: "QUESTION_ANSWER", title: "Add customer" }),
+      "Describe the question or problem you are trying to solve"
+    );
     const record = validateContribution({
-      type: "QUESTION_ANSWER",
-      title: "Add customer",
-      question: "How do I create a customer?",
-      answer: "Open Customers and choose Add Customer.",
       encountered: "The cashier could not find where to add a customer.",
     });
-    assert.equal(record.question, "How do I create a customer?");
+    assert.equal(record.type, "QUESTION_ANSWER");
+    assert.equal(record.title, "The cashier could not find where to add a customer.");
+    assert.equal(record.encountered, "The cashier could not find where to add a customer.");
   });
 
   it("lets only the owner revise a pending item", () => {

@@ -28,6 +28,15 @@ const {
   getVerifyToken,
   getAppSecret,
 } = require("../services/whatsappService");
+const { ingestQualityWebhook, refreshQuality } = require("../services/whatsappQuality");
+const {
+  noteCompletedTurn,
+  noteWebhookSignals,
+  onReport,
+  onRating,
+  isExplicitClose,
+  canonical,
+} = require("../services/analytics/collect");
 
 const TYPING_MIN_VISIBLE_MS = 2_000;
 const IMAGE_UNREADABLE_REPLY =
@@ -140,6 +149,9 @@ async function processTextEvents(
     downloadMediaFn = downloadWhatsAppMedia,
     persistOutbound = persistOutboundReply,
     loadClientProfileFn = loadClientPromptContext,
+    afterTurn = null,
+    handleReport = null,
+    handleRating = null,
     applyPhoneRegistrationFn = applyPhoneRegistration,
     typingMinVisibleMs = TYPING_MIN_VISIBLE_MS,
     nowFn = Date.now,
@@ -149,12 +161,43 @@ async function processTextEvents(
   const results = [];
 
   for (const event of events) {
-    if (
-      !event ||
-      (event.kind !== "text" && event.kind !== "image") ||
-      !event.message
-    ) {
+    if (!event) {
       continue;
+    }
+
+    if (event.kind === "rating") {
+      if (handleRating) {
+        try {
+          await handleRating(event);
+        } catch (_error) {
+          logger.error("Rating handler failed");
+        }
+      }
+      results.push({
+        messageId: event.messageId,
+        skipped: "rating",
+      });
+      continue;
+    }
+
+    if ((event.kind !== "text" && event.kind !== "image") || !event.message) {
+      continue;
+    }
+
+    if (event.kind === "text" && handleReport) {
+      try {
+        const report = await handleReport(event);
+        if (report && report.handled) {
+          results.push({
+            messageId: event.messageId,
+            skipped: "report",
+            decision: report.decision || null,
+          });
+          continue;
+        }
+      } catch (_error) {
+        logger.error("Report handler failed");
+      }
     }
 
     const typingStartedAt = nowFn();
@@ -284,6 +327,7 @@ async function processTextEvents(
             image,
             clientContext,
             conversationSummary,
+            conversationId: inbound && inbound.conversationId,
           });
         }
       }
@@ -370,6 +414,33 @@ async function processTextEvents(
       reply: generated.reply,
       sent: sent.ok,
     });
+
+    if (afterTurn && inbound.ok && inbound.conversationId) {
+      try {
+        await afterTurn({
+          direction: "inbound",
+          customerId: inbound.customerId,
+          conversationId: inbound.conversationId,
+          messageRowId: inbound.messageId,
+          whatsappMessageId: event.messageId,
+          whatsappNumber: canonical(event.customerNumber),
+          explicitClose: event.kind === "text" && isExplicitClose(event.message),
+          at: new Date().toISOString(),
+        });
+        if (sent.ok) {
+          await afterTurn({
+            direction: "outbound",
+            customerId: inbound.customerId,
+            conversationId: inbound.conversationId,
+            whatsappMessageId: sent.outboundId || event.messageId,
+            error: generated.ok ? null : generated.error || "unhandled",
+            at: new Date().toISOString(),
+          });
+        }
+      } catch (_error) {
+        logger.error("Analytics turn hook failed");
+      }
+    }
   }
 
   return results;
@@ -419,9 +490,41 @@ async function receive(req, res) {
     return res.status(result.statusCode).json({ error: result.error });
   }
 
+  const quality = ingestQualityWebhook(req.body);
+  if (quality.updated) {
+    logger.info("WhatsApp quality webhook applied", {
+      sending: quality.sending,
+      qualityRating: quality.qualityRating,
+      qualityColor: quality.qualityColor,
+      pausedReason: quality.pausedReason,
+      event: quality.event,
+    });
+  }
+
   logProcessedEvents(result.events);
+  const followUp = [
+    noteWebhookSignals(req.body).catch((error) => {
+      logger.error("WhatsApp analytics signal failed", {
+        message: error && error.message,
+      });
+    }),
+    processTextEvents(result.events, {
+      afterTurn: noteCompletedTurn,
+      handleReport: onReport,
+      handleRating: onRating,
+    }),
+  ];
+  if (quality.needsPoll) {
+    followUp.push(
+      refreshQuality().catch((error) => {
+        logger.error("WhatsApp quality refresh failed", {
+          message: error && error.message,
+        });
+      })
+    );
+  }
+  await Promise.all(followUp);
   res.status(200).json({ status: "received" });
-  await processTextEvents(result.events);
 }
 
 module.exports = {

@@ -6,10 +6,18 @@ async function loadLearningContext({ phone, question }) {
   if (!customer) {
     return "";
   }
-  const [memories, knowledge] = await Promise.all([
+  const [memories, matched, recent] = await Promise.all([
     aiStudio.listMemories(customer.id),
     aiStudio.searchApprovedKnowledge(question, 3),
+    aiStudio.listRecentApprovedKnowledge(5),
   ]);
+  const seen = new Set();
+  const knowledge = [];
+  for (const item of [...matched, ...recent]) {
+    if (!item || seen.has(item.id)) continue;
+    seen.add(item.id);
+    knowledge.push(item);
+  }
   const lines = [];
   if (memories.length) {
     lines.push("PERSONAL MEMORY (private to this sender, use only when relevant):");
@@ -19,7 +27,7 @@ async function loadLearningContext({ phone, question }) {
   }
   if (knowledge.length) {
     lines.push(
-      "APPROVED SHARED KNOWLEDGE (verified by a person; prefer this over a conflicting guess):"
+      "TAUGHT IN CONVERSATION (a person corrected a previous reply; prefer this over a conflicting guess):"
     );
     knowledge.forEach((item) => {
       lines.push(`- ${item.title}: ${item.normalized_content}`);

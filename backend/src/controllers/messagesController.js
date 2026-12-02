@@ -145,6 +145,7 @@ async function createMessage(
       history,
       clientContext,
       conversationSummary,
+      conversationId,
     });
   }
 

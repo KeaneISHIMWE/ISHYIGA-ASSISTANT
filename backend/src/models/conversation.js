@@ -11,6 +11,47 @@ const CONVERSATION_COLUMNS = `
   updated_at
 `;
 
+const ANALYTICS_CONVERSATION_COLUMNS = `
+  id,
+  customer_id,
+  status,
+  summary,
+  summary_updated_at,
+  last_activity_at,
+  closed_at,
+  close_reason,
+  outcome,
+  outcome_confidence,
+  outcome_recorded_at,
+  feedback_requested_at,
+  feedback_request_channel,
+  created_at,
+  updated_at
+`;
+
+let conversationColumnMode;
+
+async function conversationColumns() {
+  if (conversationColumnMode === "analytics") {
+    return ANALYTICS_CONVERSATION_COLUMNS;
+  }
+  if (conversationColumnMode === "base") {
+    return CONVERSATION_COLUMNS;
+  }
+  try {
+    await pool.query("SELECT closed_at FROM conversations LIMIT 1");
+    conversationColumnMode = "analytics";
+    return ANALYTICS_CONVERSATION_COLUMNS;
+  } catch (error) {
+    const message = String(error && error.message ? error.message : "");
+    if (/closed_at/i.test(message) && /no such column|does not exist/i.test(message)) {
+      conversationColumnMode = "base";
+      return CONVERSATION_COLUMNS;
+    }
+    throw error;
+  }
+}
+
 async function findById(conversationId) {
   if (!conversationId) {
     return null;
@@ -46,9 +87,10 @@ async function findLatestByCustomerId(customerId) {
     return null;
   }
 
+  const columns = await conversationColumns();
   const result = await pool.query(
     `
-      SELECT ${CONVERSATION_COLUMNS}
+      SELECT ${columns}
       FROM conversations
       WHERE customer_id = $1
       ORDER BY COALESCE(last_activity_at, updated_at, created_at) DESC,
@@ -190,34 +232,21 @@ async function listSummaries({ phoneDigits = null } = {}) {
         cu.whatsapp_number,
         cu.name AS customer_name,
         cu.created_at AS customer_created_at,
-        last.message AS last_message,
-        last.sender_type AS last_sender,
-        last.message_type AS last_message_type,
-        last.created_at AS last_message_at,
-        counts.message_count,
-        counts.inbound_count,
-        counts.outbound_count,
-        counts.image_count
+        (SELECT message FROM messages WHERE conversation_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1) AS last_message,
+        (SELECT sender_type FROM messages WHERE conversation_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1) AS last_sender,
+        (SELECT message_type FROM messages WHERE conversation_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1) AS last_message_type,
+        (SELECT created_at FROM messages WHERE conversation_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1) AS last_message_at,
+        (SELECT COUNT(*) FROM messages WHERE conversation_id = c.id) AS message_count,
+        (SELECT COALESCE(SUM(CASE WHEN sender_type = 'customer' THEN 1 ELSE 0 END), 0) FROM messages WHERE conversation_id = c.id) AS inbound_count,
+        (SELECT COALESCE(SUM(CASE WHEN sender_type = 'assistant' THEN 1 ELSE 0 END), 0) FROM messages WHERE conversation_id = c.id) AS outbound_count,
+        (SELECT COALESCE(SUM(CASE WHEN message_type = 'image' THEN 1 ELSE 0 END), 0) FROM messages WHERE conversation_id = c.id) AS image_count
       FROM conversations c
       JOIN customers cu ON cu.id = c.customer_id
-      LEFT JOIN LATERAL (
-        SELECT message, sender_type, message_type, created_at
-        FROM messages
-        WHERE conversation_id = c.id
-        ORDER BY created_at DESC, id DESC
-        LIMIT 1
-      ) last ON true
-      LEFT JOIN LATERAL (
-        SELECT
-          COUNT(*)::int AS message_count,
-          COUNT(*) FILTER (WHERE sender_type = 'customer')::int AS inbound_count,
-          COUNT(*) FILTER (WHERE sender_type = 'assistant')::int AS outbound_count,
-          COUNT(*) FILTER (WHERE message_type = 'image')::int AS image_count
-        FROM messages
-        WHERE conversation_id = c.id
-      ) counts ON true
-      WHERE ($1::text IS NULL OR regexp_replace(cu.whatsapp_number, '\\D', '', 'g') = $1)
-      ORDER BY COALESCE(last.created_at, c.updated_at) DESC, c.created_at DESC
+      WHERE ($1 IS NULL OR cu.whatsapp_digits = $1)
+      ORDER BY COALESCE(
+        (SELECT created_at FROM messages WHERE conversation_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1),
+        c.updated_at
+      ) DESC, c.created_at DESC
     `,
     [phoneDigits]
   );
@@ -243,18 +272,14 @@ async function findLatestByPhoneDigits(phoneDigitsList) {
         cu.created_at AS customer_created_at
       FROM conversations c
       JOIN customers cu ON cu.id = c.customer_id
-      LEFT JOIN LATERAL (
-        SELECT created_at
-        FROM messages
-        WHERE conversation_id = c.id
-        ORDER BY created_at DESC, id DESC
-        LIMIT 1
-      ) last ON true
-      WHERE regexp_replace(cu.whatsapp_number, '\\D', '', 'g') = ANY($1::text[])
-      ORDER BY COALESCE(last.created_at, c.updated_at) DESC, c.created_at DESC
+      WHERE cu.whatsapp_digits IN (${phoneDigitsList.map((_, index) => `$${index + 1}`).join(", ")})
+      ORDER BY COALESCE(
+        (SELECT created_at FROM messages WHERE conversation_id = c.id ORDER BY created_at DESC, id DESC LIMIT 1),
+        c.updated_at
+      ) DESC, c.created_at DESC
       LIMIT 1
     `,
-    [phoneDigitsList]
+    phoneDigitsList
   );
 
   return result.rows[0] || null;

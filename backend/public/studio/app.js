@@ -9,7 +9,6 @@ const state = {
   users: [],
   audit: [],
   current: null,
-  type: "QUESTION_ANSWER",
   filters: { q: "", status: "", type: "", sort: "newest" },
   loading: false,
 };
@@ -207,51 +206,15 @@ function cards(stats) {
 }
 
 function newView() {
-  const type = state.type;
-  const fields = {
-    SYSTEM_PROMPT: `
-      <label>Title</label><input name="title" required />
-      <label>System prompt</label><textarea name="systemPrompt" required></textarea>
-      <label>Description / purpose</label><textarea name="description"></textarea>
-      <label>Additional notes</label><textarea name="notes"></textarea>`,
-    QUESTION_ANSWER: `
-      <label>Title</label><input name="title" required />
-      <label>Question</label><textarea name="question" required></textarea>
-      <label>Answer</label><textarea name="answer" required></textarea>
-      <label>Feature / module <span class="muted">(optional)</span></label><input name="module" />
-      <label>Additional explanation <span class="muted">(optional)</span></label><textarea name="notes"></textarea>
-      <label>Screenshot note or link</label><input name="attachmentNote" />`,
-    FEATURE_WORKFLOW: `
-      <label>Feature name</label><input name="title" required />
-      <label>Module</label><input name="module" />
-      <label>Description</label><textarea name="description" required></textarea>
-      <label>Step-by-step procedure</label><textarea name="steps" required></textarea>
-      <label>Common problems</label><textarea name="question"></textarea>
-      <label>Recommended solution</label><textarea name="solution"></textarea>
-      <label>Additional notes</label><textarea name="notes"></textarea>`,
-    TROUBLESHOOTING: `
-      <label>Title</label><input name="title" required />
-      <label>Problem / issue</label><textarea name="question" required></textarea>
-      <label>Symptoms</label><textarea name="symptoms"></textarea>
-      <label>Possible cause</label><textarea name="cause"></textarea>
-      <label>Solution</label><textarea name="solution" required></textarea>
-      <label>Steps to resolve</label><textarea name="steps"></textarea>
-      <label>When to escalate</label><textarea name="escalateWhen"></textarea>
-      <label>Priority</label><select name="priority"><option>low</option><option selected>medium</option><option>high</option></select>`,
-  };
   return `
     <div class="top"><h1>New contribution</h1></div>
     <form class="detail" id="contrib-form">
-      <div class="types">
-        ${Object.entries(labels).map(([id, label]) => `<button type="button" class="type ${type === id ? "active" : ""}" data-type="${id}"><strong>${label}</strong></button>`).join("")}
-      </div>
       <label>What you are trying to solve</label>
-      <p class="muted">Describe the question or problem you encountered. This is what you are correcting or teaching the assistant.</p>
+      <p class="muted">Describe the question or problem you encountered. This is what you are teaching the assistant.</p>
       <textarea name="encountered" required placeholder="Example: A cashier asked how to add a customer and the steps were not clear."></textarea>
       <label>Upload what you encountered</label>
       <p class="muted">Optional screenshot of the question, error, or screen.</p>
       <input name="problemFile" type="file" accept="image/*" />
-      ${fields[type]}
       <div class="error" id="form-error"></div>
       <div class="actions"><button class="primary" type="submit">Push contribution</button></div>
     </form>
@@ -486,19 +449,13 @@ function bindApp() {
     };
   }
   bindEyes();
-  document.querySelectorAll("[data-type]").forEach((button) => {
-    button.onclick = () => {
-      state.type = button.dataset.type;
-      render();
-    };
-  });
   const contrib = document.getElementById("contrib-form");
   if (contrib) {
     contrib.onsubmit = async (event) => {
       event.preventDefault();
       const payload = Object.fromEntries(new FormData(contrib).entries());
       delete payload.problemFile;
-      payload.type = state.type;
+      payload.type = "QUESTION_ANSWER";
       const file = contrib.querySelector("[name=problemFile]").files[0];
       if (file) {
         if (!file.type.startsWith("image/")) {

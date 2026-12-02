@@ -3,6 +3,8 @@ const assert = require("node:assert/strict");
 const {
   generateReply,
   buildInput,
+  fitGroqMessages,
+  GROQ_CHAR_BUDGET,
   classifyOpenAIError,
   FALLBACK_REPLY,
   ESCALATION_REPLY,
@@ -255,7 +257,7 @@ describe("generateReply", () => {
     assert.equal(result.error, "rate_limit");
   });
 
-  it("returns a fallback on insufficient quota without throwing", async () => {
+  it("answers from the backup model when OpenAI has no credits", async () => {
     const result = await generateReply({
       message: "Hello",
       client: fakeClient(async () => {
@@ -266,9 +268,9 @@ describe("generateReply", () => {
       }),
     });
 
-    assert.equal(result.ok, false);
-    assert.equal(result.reply, FALLBACK_REPLY);
-    assert.equal(result.error, "insufficient_quota");
+    assert.equal(result.ok, true);
+    assert.notEqual(result.reply, FALLBACK_REPLY);
+    assert.ok(result.reply.trim().length > 0);
   });
 
   it("reads reply text from array content parts", async () => {
@@ -384,7 +386,9 @@ describe("generateReply", () => {
           throw error;
         }
 
-        assert.equal(payload.messages.length, 2);
+        const turns = payload.messages.filter((item) => item.role !== "system");
+        assert.equal(turns.length, 1);
+        assert.equal(turns[0].content, "What services do you offer?");
         return completion("We can help with the company's services.");
       }),
     });
@@ -443,6 +447,21 @@ describe("generateReply", () => {
     assert.ok(usedModel.length > 0);
   });
 
+  it("sends the New AI Studio link without calling the model", async () => {
+    let called = false;
+    const result = await generateReply({
+      message: "i want the link to the new AI studio",
+      client: fakeClient(async () => {
+        called = true;
+        return completion("no");
+      }),
+    });
+
+    assert.equal(called, false);
+    assert.equal(result.ok, true);
+    assert.match(result.reply, /https:\/\/ishyiga-assistant\.ekofi\.workers\.dev\/ai-studio\//);
+  });
+
   it("rejects a missing message", async () => {
     const result = await generateReply({ message: "   " });
 
@@ -499,5 +518,23 @@ describe("resolveFailedCustomerReply", () => {
       }),
       FALLBACK_REPLY
     );
+  });
+});
+
+describe("fitGroqMessages", () => {
+  it("keeps the customer context at the end of a long prompt inside the backup budget", () => {
+    const marker = "CUSTOMER CONTEXT: Keanne Pharmacy";
+    const fitted = fitGroqMessages(
+      [
+        { role: "system", content: `${"rule ".repeat(12000)}${marker}` },
+        { role: "system", content: "GUIDE CONTEXT ".repeat(4000) },
+        { role: "user", content: "Hellooo" },
+      ],
+      GROQ_CHAR_BUDGET
+    );
+    const total = fitted.reduce((sum, item) => sum + item.content.length, 0);
+    assert.ok(total <= GROQ_CHAR_BUDGET);
+    assert.equal(fitted[fitted.length - 1].content, "Hellooo");
+    assert.match(fitted[0].content, /Keanne Pharmacy/);
   });
 });

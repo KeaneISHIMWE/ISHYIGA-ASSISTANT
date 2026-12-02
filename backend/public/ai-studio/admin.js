@@ -21,7 +21,9 @@ async function load() {
       ? data.reviews.map((row) => `
         <article class="panel" style="padding:14px;margin-bottom:12px">
           <h2>${esc(row.title)}</h2>
-          <p><b>Original:</b> ${esc(row.original_content)}</p>
+          <p><b>Question:</b> ${esc(row.question || "—")}</p>
+          <p><b>Assistant reply:</b> ${esc(row.response || "—")}</p>
+          <p><b>Correction:</b> ${esc(row.original_content)}</p>
           <p><b>English reading:</b> ${esc(row.normalized_content)}</p>
           <button class="primary" data-id="${row.id}" data-status="APPROVED">Approve</button>
           <button class="ghost" data-id="${row.id}" data-status="REJECTED">Reject</button>

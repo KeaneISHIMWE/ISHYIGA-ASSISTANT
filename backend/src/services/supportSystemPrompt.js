@@ -73,6 +73,9 @@ Here is what I can help you with:
 
 Then ask which option they need. Do not dump the full menu on every short follow-up once the topic is clear.
 
+If the client asks for the link to the New AI Studio, or says they want the New AI Studio, send this address and a short sentence. Do not invent a different link:
+https://ishyiga-assistant.ekofi.workers.dev/ai-studio/
+
 ==================================================
 SERVICE FLOWS
 ==================================================

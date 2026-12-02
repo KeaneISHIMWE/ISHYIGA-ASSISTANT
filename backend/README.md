@@ -79,7 +79,7 @@ Learners open `/ai-studio` and sign in with the WhatsApp number already stored o
 
 They can read their own chats and correct an assistant reply. Personal notes stay on that person. General corrections wait for a Knowledge Studio administrator to approve them. Approved notes are added to later WhatsApp replies. Original chat messages are not edited.
 
-WhatsApp can deliver that code as a normal message only while the 24-hour customer-care window is open. A cold login needs an approved WhatsApp authentication template, which is not configured yet. If delivery fails, the screen says so and does not pretend the code was sent.
+WhatsApp can deliver that code as a normal message only while the 24-hour customer-care window is open. If the last customer message is older than that, AI Studio does not send a code and tells the person to message +250 798 687 932 first. A cold login without that message needs an approved WhatsApp authentication template, which is not configured yet. If delivery fails, the screen says so and does not pretend the code was sent.
 
 ## Account database
 
@@ -162,7 +162,7 @@ Copy values from local `.env`. Do not commit them.
 | Variable | Required |
 | --- | --- |
 | `NODE_ENV` | `production` |
-| `DATABASE_URL` | Neon (or other hosted Postgres) URL |
+| `DATABASE_URL` | Only for a local Postgres copy. Production uses Cloudflare D1. |
 | `WHATSAPP_VERIFY_TOKEN` | Same string you will put in Meta |
 | `WHATSAPP_ACCESS_TOKEN` | Long-lived Meta token |
 | `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp sender id |
@@ -170,17 +170,21 @@ Copy values from local `.env`. Do not commit them.
 | `OPENAI_API_KEY` | OpenAI key |
 | `OPENAI_MODEL` | Default `gpt-5.6-sol` |
 
-`PORT` is set by Railway/Render. SSL is turned on automatically for Neon URLs and for `NODE_ENV=production`.
+`PORT` is set by the host. Production data lives in Cloudflare D1, database `ishyiga`.
 
-### Railway
+### Cloudflare
 
-1. Push this repo to GitHub.
-2. New project → Deploy from GitHub.
-3. Set **Root Directory** to `backend`.
-4. Add the variables above.
-5. Deploy. Open `https://<your-app>.up.railway.app/api/health`.
+From the repository root, with Wrangler logged in and the Worker secrets already set:
 
-`backend/railway.toml` already sets `npm run start:prod` and the health path.
+```bash
+npx wrangler deploy
+```
+
+That publishes the Express API as a Worker. The database is Cloudflare D1, not Neon and not Railway. Open `https://ishyiga-assistant.ekofi.workers.dev/api/health`.
+
+The markdown how-to files are indexed on the first question. The large guide PDFs stay in the bundle, but the Worker does not parse them, because that stalls other requests.
+
+In Meta → WhatsApp → Configuration, set the callback URL to `https://<your-worker>/webhook`.
 
 ### Render
 
@@ -198,3 +202,7 @@ In Meta → WhatsApp → Configuration, set the callback URL to:
 `https://<your-host>/webhook`
 
 Use the same verify token as `WHATSAPP_VERIFY_TOKEN`. Subscribe to `messages`. After that, ngrok is no longer needed.
+
+## Analytics reports
+
+Activity counts, satisfaction, and PowerPoint reports are documented in `docs/analytics.md`. Apply `cloudflare/d1/migrations/009_analytics.sql` only after a D1 export. Do not run `npm run db:migrate` against the hosted database until that backup exists. `ANALYTICS_PURGE_CONVERSATIONS` stays unset so a deploy does not delete conversation text.

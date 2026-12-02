@@ -7,4 +7,6 @@ node_modules/
 Thumbs.db
 conversation-export.txt
 .cache/
+.wrangler/
+backend/var/
 backend/ovh-bridge/account-query.config.php

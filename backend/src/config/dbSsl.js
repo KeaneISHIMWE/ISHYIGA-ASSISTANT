@@ -1,7 +1,10 @@
 function resolvePoolSsl(databaseUrl, nodeEnv) {
   const url = String(databaseUrl || "");
 
-  if (/[?&]sslmode=disable(?:&|$)/i.test(url)) {
+  if (
+    /[?&]sslmode=disable(?:&|$)/i.test(url) ||
+    /hyperdrive\.local/i.test(url)
+  ) {
     return false;
   }
 

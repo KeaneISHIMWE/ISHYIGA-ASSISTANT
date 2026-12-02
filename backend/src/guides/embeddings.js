@@ -3,6 +3,7 @@ const fs = require("fs/promises");
 const path = require("path");
 const OpenAI = require("openai");
 const { logger } = require("../utils/logger");
+const { noteModelUsage } = require("../services/analytics/tokenUsage");
 
 const DEFAULT_MODEL = "text-embedding-3-small";
 const BATCH_SIZE = 64;
@@ -55,6 +56,7 @@ async function embedBatch(client, model, texts) {
     model,
     input: texts,
   });
+  await noteModelUsage("embedding", response, { model });
   const rows = Array.isArray(response.data) ? response.data : [];
   return rows
     .slice()
@@ -102,7 +104,13 @@ async function embedChunks(chunks, { client } = {}) {
   }
 
   if (missing.length > 0) {
-    await writeCache(model, cached);
+    try {
+      await writeCache(model, cached);
+    } catch (error) {
+      logger.warn("Guide embedding cache was not saved", {
+        message: error.message,
+      });
+    }
   }
 
   logger.info("Guide embeddings ready", {

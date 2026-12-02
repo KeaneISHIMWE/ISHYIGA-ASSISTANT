@@ -1,7 +1,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { detectLanguage, isSensitive, looksPersonal } = require("../src/services/aiStudio/language");
-const { assessOtp, hashOtp, withinCooldown, OTP_TTL_MS } = require("../src/services/aiStudio/otp");
+const { assessOtp, hashOtp, withinCooldown, sessionWindowOpen, OTP_TTL_MS } = require("../src/services/aiStudio/otp");
 
 describe("AI Studio language", () => {
   it("detects a Kinyarwanda correction", () => {
@@ -51,5 +51,12 @@ describe("AI Studio OTP", () => {
   it("enforces the resend cooldown", () => {
     assert.equal(withinCooldown(new Date().toISOString()), true);
     assert.equal(withinCooldown(new Date(Date.now() - 120000).toISOString()), false);
+  });
+
+  it("keeps the WhatsApp session window to the last customer message", () => {
+    const now = Date.parse("2026-11-11T11:22:30.000Z");
+    assert.equal(sessionWindowOpen("2026-11-11T10:00:00.000Z", now), true);
+    assert.equal(sessionWindowOpen("2026-11-03T06:40:26.549Z", now), false);
+    assert.equal(sessionWindowOpen(null, now), false);
   });
 });

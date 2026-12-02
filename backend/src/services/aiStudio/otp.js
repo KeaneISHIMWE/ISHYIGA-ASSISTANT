@@ -3,6 +3,7 @@ const { createHash, randomInt, timingSafeEqual } = require("node:crypto");
 const OTP_TTL_MS = 5 * 60 * 1000;
 const MAX_ATTEMPTS = 5;
 const RESEND_COOLDOWN_MS = 60 * 1000;
+const SESSION_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 function hashOtp(code, pepper) {
   return createHash("sha256")
@@ -49,6 +50,14 @@ function withinCooldown(createdAt, now = Date.now()) {
   return now - new Date(createdAt).getTime() < RESEND_COOLDOWN_MS;
 }
 
+function sessionWindowOpen(lastCustomerMessageAt, now = Date.now()) {
+  const sentAt = new Date(lastCustomerMessageAt).getTime();
+  if (!Number.isFinite(sentAt)) {
+    return false;
+  }
+  return now - sentAt < SESSION_WINDOW_MS;
+}
+
 module.exports = {
   OTP_TTL_MS,
   MAX_ATTEMPTS,
@@ -57,4 +66,6 @@ module.exports = {
   createOtpCode,
   assessOtp,
   withinCooldown,
+  sessionWindowOpen,
+  SESSION_WINDOW_MS,
 };

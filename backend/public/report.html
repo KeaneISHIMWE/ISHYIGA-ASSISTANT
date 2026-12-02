@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ishyiga report</title>
+  <style>
+    :root {
+      --navy: #0b1f3a;
+      --teal: #0f766e;
+      --gold: #c4a35a;
+      --ink: #1c2b36;
+      --muted: #5d6b76;
+      --line: #e4ebf0;
+      --paper: #f4f7f8;
+      --card: #ffffff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: var(--paper);
+      color: var(--ink);
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+      align-items: center;
+      padding: 18px 22px;
+      background: var(--navy);
+      color: #e8eef6;
+    }
+    header h1 { margin: 0; font-size: 22px; }
+    header p { margin: 4px 0 0; color: #b7c3d1; font-size: 13px; }
+    header a, header button {
+      color: #1a1406;
+      background: var(--gold);
+      border: 0;
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    main { max-width: 980px; margin: 0 auto; padding: 22px; }
+    section {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 18px 20px;
+      margin-bottom: 14px;
+    }
+    h2 { margin: 0 0 12px; font-size: 18px; color: var(--navy); }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+    .stat { background: var(--paper); border-radius: 10px; padding: 12px; }
+    .stat span { display: block; color: var(--muted); font-size: 12px; }
+    .stat strong { font-size: 22px; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; font-size: 12px; }
+    .missing { color: var(--muted); }
+    #gate {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(8, 19, 31, 0.72);
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    #gate.open { display: flex; }
+    form {
+      width: min(420px, 100%);
+      background: white;
+      border-radius: 12px;
+      padding: 20px;
+    }
+    input {
+      width: 100%;
+      margin: 8px 0 12px;
+      padding: 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+    #status { color: var(--muted); font-size: 13px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Ishyiga report</h1>
+      <p id="range">Loading the current records…</p>
+    </div>
+    <div>
+      <button id="refresh" type="button">Refresh</button>
+      <a href="/">Inbox</a>
+    </div>
+  </header>
+  <main id="report"></main>
+  <script>
+    const params = new URLSearchParams(location.search);
+
+    function text(value) {
+      if (value === null || value === undefined || value === "") return "Not recorded";
+      return String(value);
+    }
+
+    function escapeHtml(value) {
+      return String(value)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+    }
+
+    async function loadJson(path) {
+      const response = await fetch(path);
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(body.error || "The report could not be loaded.");
+      }
+      return body;
+    }
+
+    function stat(label, value) {
+      return `<div class="stat"><span>${escapeHtml(label)}</span><strong>${escapeHtml(text(value))}</strong></div>`;
+    }
+
+    function rows(items, columns) {
+      if (!Array.isArray(items) || !items.length) {
+        return `<p class="missing">${escapeHtml(text(items))}</p>`;
+      }
+      const head = columns.map((column) => `<th>${escapeHtml(column.label)}</th>`).join("");
+      const body = items.map((item) => `<tr>${columns.map((column) => `<td>${escapeHtml(text(column.value(item)))}</td>`).join("")}</tr>`).join("");
+      return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+    }
+
+    function conclusion(satisfaction, activity, tokens) {
+      const lines = [];
+      if (satisfaction.unanswered > 0) {
+        lines.push(`Follow up on ${satisfaction.unanswered} conversation${satisfaction.unanswered === 1 ? "" : "s"} where a rating was requested and none was recorded.`);
+      }
+      if (typeof satisfaction.percent === "number" && satisfaction.percent < 80) {
+        lines.push("Review the conversations rated 1, 2, or 3.");
+      }
+      if (activity.busiestHour && activity.busiestHour !== "Not recorded") {
+        lines.push(`The recorded peak is ${activity.busiestHour}.`);
+      }
+      const account = tokens && tokens.account;
+      const recorded = tokens && tokens.recorded;
+      if (account && account.status === "recorded") {
+        lines.push(`OpenAI account usage in this period is ${account.totalTokens} tokens.`);
+      } else if (recorded && recorded.status === "recorded" && recorded.totalTokens > 0) {
+        lines.push(`Recorded OpenAI usage in this period is ${recorded.totalTokens} tokens.`);
+      }
+      return lines.length ? lines.join(" ") : "Not recorded";
+    }
+
+    function tokenHeadline(tokens) {
+      const account = tokens && tokens.account;
+      const recorded = tokens && tokens.recorded;
+      if (account && account.status === "recorded") return account.totalTokens;
+      if (recorded && recorded.status === "recorded") return recorded.totalTokens;
+      return "Not recorded";
+    }
+
+    function render(data) {
+      const overview = data.overview;
+      const faqs = Array.isArray(data.faqs.groups) ? data.faqs.groups : data.faqs.groups;
+      const tokens = overview.tokens || {};
+      const recorded = tokens.recorded || {};
+      const account = tokens.account || {};
+      const sourceRows = Array.isArray(recorded.bySource) && recorded.bySource.length
+        ? recorded.bySource
+        : (recorded.status === "recorded" ? "0" : "Not recorded");
+      document.getElementById("range").textContent =
+        `${overview.range.startDate} to ${overview.range.endDate} · ${overview.range.timezone} · read ${new Date().toLocaleString()}`;
+      document.getElementById("report").innerHTML = `
+        <section>
+          <h2>Executive summary</h2>
+          <div class="stats">
+            ${stat("Customers", overview.customers)}
+            ${stat("Returning", overview.returningCustomers)}
+            ${stat("Conversations", overview.conversations)}
+            ${stat("Messages", overview.messages.total)}
+            ${stat("Satisfaction", overview.satisfaction)}
+            ${stat("Tokens", tokenHeadline(tokens))}
+            ${stat("Busiest day", overview.busiestDay)}
+          </div>
+        </section>
+        <section>
+          <h2>Customers</h2>
+          <div class="stats">
+            ${stat("Unique", data.customers.unique)}
+            ${stat("Returning", data.customers.returning)}
+          </div>
+          ${rows(data.customers.frequent, [
+            { label: "Number", value: (row) => row.whatsappNumber },
+            { label: "Interactions", value: (row) => row.interactions },
+          ])}
+        </section>
+        <section>
+          <h2>FAQs</h2>
+          <p class="missing">Status: ${escapeHtml(text(data.faqs.status))}</p>
+          ${rows(faqs, [
+            { label: "Question group", value: (row) => row.label },
+            { label: "Questions", value: (row) => row.questions },
+          ])}
+        </section>
+        <section>
+          <h2>Activity</h2>
+          <div class="stats">
+            ${stat("Busiest day", data.activity.busiestDay)}
+            ${stat("Busiest hour", data.activity.busiestHour)}
+            ${stat("Average duration", overview.averageDurationSeconds)}
+          </div>
+          ${rows(data.activity.daily, [
+            { label: "Day", value: (row) => row.day },
+            { label: "Messages", value: (row) => row.messages },
+          ])}
+        </section>
+        <section>
+          <h2>Satisfaction</h2>
+          <div class="stats">
+            ${stat("Percent", data.satisfaction.percent)}
+            ${stat("Ratings of 4 or 5", data.satisfaction.positive)}
+            ${stat("Ratings", data.satisfaction.total)}
+            ${stat("Unanswered", data.satisfaction.unanswered)}
+          </div>
+        </section>
+        <section>
+          <h2>Developers</h2>
+          <p class="missing">${escapeHtml(text(data.developers.summary))}</p>
+          ${rows(data.developers.activities, [
+            { label: "When", value: (row) => row.occurredAt },
+            { label: "Login", value: (row) => row.login },
+            { label: "Person", value: (row) => row.person },
+            { label: "Status", value: (row) => row.status },
+            { label: "Title", value: (row) => row.title },
+          ])}
+        </section>
+        <section>
+          <h2>System</h2>
+          <div class="stats">
+            ${stat("Errors", data.system.errors)}
+            ${stat("Updates", data.system.updates)}
+          </div>
+          ${rows(data.system.timeline, [
+            { label: "When", value: (row) => row.occurredAt },
+            { label: "Type", value: (row) => row.type },
+            { label: "Description", value: (row) => row.description },
+          ])}
+        </section>
+        <section>
+          <h2>OpenAI token usage</h2>
+          <h3 style="margin:0 0 8px;font-size:15px;color:#0b1f3a">Recorded by this assistant</h3>
+          <div class="stats">
+            ${stat("Calls", recorded.requests)}
+            ${stat("Input tokens", recorded.inputTokens)}
+            ${stat("Output tokens", recorded.outputTokens)}
+            ${stat("Total tokens", recorded.totalTokens)}
+            ${stat("Cached input tokens", recorded.cachedTokens)}
+          </div>
+          ${rows(sourceRows, [
+            { label: "Source", value: (row) => row.label },
+            { label: "Calls", value: (row) => row.requests },
+            { label: "Input", value: (row) => row.inputTokens },
+            { label: "Output", value: (row) => row.outputTokens },
+            { label: "Total", value: (row) => row.totalTokens },
+          ])}
+          <h3 style="margin:16px 0 8px;font-size:15px;color:#0b1f3a">OpenAI account</h3>
+          <div class="stats">
+            ${stat("Calls", account.requests)}
+            ${stat("Input tokens", account.inputTokens)}
+            ${stat("Output tokens", account.outputTokens)}
+            ${stat("Total tokens", account.totalTokens)}
+            ${stat("Cached input tokens", account.cachedTokens)}
+          </div>
+        </section>
+        <section>
+          <h2>Conclusion</h2>
+          <p>${escapeHtml(conclusion(data.satisfaction, data.activity, tokens))}</p>
+        </section>
+      `;
+    }
+
+    async function refresh() {
+      const startDate = params.get("startDate") || params.get("start");
+      const endDate = params.get("endDate") || params.get("end");
+      if (!startDate || !endDate) {
+        document.getElementById("range").textContent = "Add startDate and endDate to this address.";
+        return;
+      }
+      const query = `startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`;
+      const [overview, customers, faqs, activity, satisfaction, developers, system] = await Promise.all([
+        loadJson(`/api/analytics/overview?${query}`),
+        loadJson(`/api/analytics/customers?${query}`),
+        loadJson(`/api/analytics/faqs?${query}`),
+        loadJson(`/api/analytics/activity?${query}`),
+        loadJson(`/api/analytics/satisfaction?${query}`),
+        loadJson(`/api/analytics/developers?${query}`),
+        loadJson(`/api/analytics/system-activities?${query}`),
+      ]);
+      render({ overview, customers, faqs, activity, satisfaction, developers, system });
+    }
+
+    document.getElementById("refresh").addEventListener("click", () => {
+      refresh().catch((error) => {
+        document.getElementById("range").textContent = error.message;
+      });
+    });
+
+    refresh().catch((error) => {
+      document.getElementById("range").textContent = error.message;
+    });
+  </script>
+</body>
+</html>

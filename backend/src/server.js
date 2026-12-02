@@ -4,6 +4,11 @@ const { pool } = require("./config/db");
 const { logger } = require("./utils/logger");
 const { loadGuideIndex } = require("./guides");
 const { warmIshyigaAccountSchema } = require("./services/ishyigaAccount");
+const {
+  startQualityMonitor,
+  stopQualityMonitor,
+} = require("./services/whatsappQuality");
+const { processDueJobs } = require("./services/analytics/runner");
 
 const SHUTDOWN_MS = 10_000;
 const HOST = "0.0.0.0";
@@ -23,7 +28,15 @@ const server = app.listen(env.port, HOST, () => {
       message: error.message,
     });
   });
+  startQualityMonitor();
 });
+
+const analyticsTimer = setInterval(() => {
+  processDueJobs().catch((error) => {
+    logger.error("Analytics runner failed", { message: error.message });
+  });
+}, 15000);
+analyticsTimer.unref();
 
 server.on("error", (error) => {
   logger.error("Server failed to start", {
@@ -48,6 +61,9 @@ function shutdown(signal) {
         message: closeError.message,
       });
     }
+
+    stopQualityMonitor();
+    clearInterval(analyticsTimer);
 
     pool
       .end()

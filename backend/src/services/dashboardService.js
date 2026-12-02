@@ -153,9 +153,19 @@ function digitsOnly(value) {
 }
 
 function isUuid(value) {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-    String(value || "")
+  const text = String(value || "");
+  return (
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(text) ||
+    /^[0-9a-f]{32}$/i.test(text)
   );
+}
+
+function isConversationId(value) {
+  const text = String(value || "");
+  if (isUuid(text)) {
+    return true;
+  }
+  return text.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)+$/i.test(text);
 }
 
 module.exports = {
@@ -167,4 +177,5 @@ module.exports = {
   toStats,
   digitsOnly,
   isUuid,
+  isConversationId,
 };

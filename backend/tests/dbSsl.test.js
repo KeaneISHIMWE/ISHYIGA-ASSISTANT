@@ -27,6 +27,16 @@ describe("resolvePoolSsl", () => {
     );
   });
 
+  it("does not use SSL for a Hyperdrive address", () => {
+    assert.equal(
+      resolvePoolSsl(
+        "postgresql://user:pass@4b05edb521064f5980bf47db420ca6af.hyperdrive.local:5432/neondb",
+        "production"
+      ),
+      false
+    );
+  });
+
   it("honors sslmode=disable even in production", () => {
     assert.equal(
       resolvePoolSsl(

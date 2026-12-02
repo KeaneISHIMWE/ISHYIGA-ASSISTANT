@@ -49,7 +49,26 @@ async function loadGuideIndex(guidesDir = resolveGuidesDir()) {
   };
 }
 
+let loading = null;
+
+function ensureGuideIndex() {
+  if (loadedAt) {
+    return Promise.resolve();
+  }
+  if (!loading) {
+    loading = loadGuideIndex()
+      .catch((error) => {
+        logger.error("Guide index failed to load", { message: error.message });
+      })
+      .finally(() => {
+        loading = null;
+      });
+  }
+  return loading;
+}
+
 async function searchGuides(query, options = {}) {
+  await ensureGuideIndex();
   const limit = options.limit || 6;
 
   if (retrievalMode === "embeddings" && cachedIndex.embeddings) {

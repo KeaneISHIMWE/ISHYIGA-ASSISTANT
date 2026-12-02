@@ -7,6 +7,7 @@ const {
   toStats,
   digitsOnly,
   isUuid,
+  isConversationId,
 } = require("../src/services/dashboardService");
 
 describe("dashboardService", () => {
@@ -116,6 +117,9 @@ describe("dashboardService", () => {
   it("normalizes phone search and conversation ids", () => {
     assert.equal(digitsOnly("+250 788 000 000"), "250788000000");
     assert.equal(isUuid("11111111-1111-1111-1111-111111111111"), true);
+    assert.equal(isUuid("0123456789abcdef0123456789abcdef"), true);
     assert.equal(isUuid("not-a-uuid"), false);
+    assert.equal(isConversationId("con-b"), true);
+    assert.equal(isConversationId("bad"), false);
   });
 });
