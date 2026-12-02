@@ -185,7 +185,8 @@ function normalizeHistory(history) {
     .map((item) => ({
       role: item.role,
       content: item.content.trim(),
-    }));
+    }))
+    .filter((item) => !isFailedAssistantReply(item.content));
 
   if (normalized.length <= MAX_HISTORY_MESSAGES) {
     return normalized;
@@ -758,6 +759,33 @@ async function generateReply({
         image,
         error: "Empty model response",
       });
+    }
+
+    if (isFailedAssistantReply(text)) {
+      logger.warn("Model repeated the technical-issue reply", {
+        historyCount: safeHistory.length,
+      });
+      try {
+        response = await requestModel([], {
+          reasoning: false,
+          maxTokens: false,
+          temperature: false,
+        });
+        text = extractReplyText(response);
+      } catch (retryError) {
+        const retryReason = classifyOpenAIError(retryError);
+        logFailure(retryError, retryReason);
+        text = "";
+      }
+      if (!text || isFailedAssistantReply(text)) {
+        return {
+          ok: true,
+          reply: isGreetingOnly(trimmedMessage)
+            ? `${GREETING_REPLY} How can I help you today?`
+            : "I'm here. What do you need help with?",
+          sources: [],
+        };
+      }
     }
 
     logger.info("OpenAI response received", {

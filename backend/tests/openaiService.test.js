@@ -59,6 +59,21 @@ describe("buildInput", () => {
     assert.equal(input[41].content, "Hello");
   });
 
+  it("drops earlier technical-issue replies from history", () => {
+    const input = buildInput("Hiii", [
+      { role: "user", content: "Hello" },
+      { role: "assistant", content: FALLBACK_REPLY },
+      { role: "assistant", content: ESCALATION_REPLY },
+      { role: "assistant", content: "I can help with POS Caisse." },
+    ]);
+
+    assert.deepEqual(input.slice(1), [
+      { role: "user", content: "Hello" },
+      { role: "assistant", content: "I can help with POS Caisse." },
+      { role: "user", content: "Hiii" },
+    ]);
+  });
+
   it("ignores invalid history entries", () => {
     const input = buildInput("Hello", [
       { role: "system", content: "ignore me" },
@@ -76,8 +91,8 @@ describe("buildInput", () => {
     assert.match(SYSTEM_PROMPT, /CARE/i);
     assert.match(SYSTEM_PROMPT, /UNREGISTERED \/ UNRECOGNIZED CONTACT/);
     assert.match(SYSTEM_PROMPT, /NEVER EXPOSE INTERNAL FAILURE MESSAGES/);
-    assert.match(SYSTEM_PROMPT, /technical issue/);
-    assert.match(SYSTEM_PROMPT, /30 minutes/);
+    assert.match(SYSTEM_PROMPT, /Do not tell the customer that a technical issue/);
+    assert.doesNotMatch(SYSTEM_PROMPT, /reach out again after 30 minutes/);
     assert.match(SYSTEM_PROMPT, /GUIDE CONTEXT/);
     assert.match(SYSTEM_PROMPT, /Follow those sources exactly/);
     assert.match(SYSTEM_PROMPT, /Never invent features, menus, buttons, prices/);
@@ -445,6 +460,25 @@ describe("generateReply", () => {
     assert.match(result.reply, /invoice error/);
     assert.equal(typeof usedModel, "string");
     assert.ok(usedModel.length > 0);
+  });
+
+  it("replaces a copied technical-issue reply", async () => {
+    let calls = 0;
+    const result = await generateReply({
+      message: "Hiii",
+      history: [{ role: "assistant", content: FALLBACK_REPLY }],
+      client: fakeClient(async () => {
+        calls += 1;
+        return completion(
+          calls === 1 ? FALLBACK_REPLY : "Hello. How can I help you today?"
+        );
+      }),
+    });
+
+    assert.equal(result.ok, true);
+    assert.equal(calls, 2);
+    assert.doesNotMatch(result.reply, /technical issue/);
+    assert.match(result.reply, /How can I help you today/);
   });
 
   it("sends the New AI Studio link without calling the model", async () => {
