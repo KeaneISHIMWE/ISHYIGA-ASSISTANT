@@ -17,6 +17,7 @@ const { retryDelayMs } = require("../src/services/analytics/schedule");
 const { readModelUsage } = require("../src/services/analytics/tokenUsage");
 const { fetchOpenAIAccountUsage, clearOpenAIUsageCache } = require("../src/services/analytics/openaiUsage");
 const { reportTokens } = require("../src/services/analytics/queries");
+const { requestFeedback } = require("../src/services/analytics/feedback");
 
 describe("analytics rules", () => {
   it("includes the whole end day in Kigali and rejects more than 366 days", () => {
@@ -275,6 +276,69 @@ describe("analytics rules", () => {
     assert.equal(retryDelayMs(0), 15000);
     assert.equal(retryDelayMs(1), 30000);
     assert.equal(retryDelayMs(10), 60 * 60 * 1000);
+  });
+});
+
+describe("requestFeedback", () => {
+  function queryFor(status) {
+    return async (sql) => {
+      const text = sql.replace(/\s+/g, " ");
+      if (/feedback_requested_at FROM/i.test(text)) {
+        return { rows: [{ feedback_requested_at: null }] };
+      }
+      if (/customer_feedback/i.test(text)) {
+        return { rows: [] };
+      }
+      if (/whatsapp_templates/i.test(text)) {
+        return { rows: status ? [{ status }] : [] };
+      }
+      return { rows: [] };
+    };
+  }
+
+  it("sends the approved rating template when no local status is stored", async () => {
+    let sent = null;
+    const result = await requestFeedback(
+      {
+        conversationId: "c1",
+        customerId: "u1",
+        whatsappNumber: "250788000000",
+        lastCustomerAt: "2020-01-01T00:00:00.000Z",
+      },
+      queryFor(null),
+      {
+        sendTemplate: async (options) => {
+          sent = options;
+          return { ok: true, outboundId: "wamid.rate" };
+        },
+      }
+    );
+    assert.equal(result.sent, true);
+    assert.equal(result.channel, "template");
+    assert.equal(sent.name, "ishyiga_conversation_satisfaction");
+    assert.equal(sent.language, "en");
+  });
+
+  it("does not send a rejected rating template", async () => {
+    let called = false;
+    const result = await requestFeedback(
+      {
+        conversationId: "c1",
+        customerId: "u1",
+        whatsappNumber: "250788000000",
+        lastCustomerAt: "2020-01-01T00:00:00.000Z",
+      },
+      queryFor("REJECTED"),
+      {
+        sendTemplate: async () => {
+          called = true;
+          return { ok: true, outboundId: "wamid.rate" };
+        },
+      }
+    );
+    assert.equal(result.sent, false);
+    assert.equal(result.reason, "template_not_approved");
+    assert.equal(called, false);
   });
 });
 

@@ -22,7 +22,7 @@ After the WhatsApp reply is sent, a separate model call may store `resolved`, `u
 
 ## Satisfaction
 
-Inside the 24-hour WhatsApp window the assistant sends a list of five scores. Session reply buttons only allow three buttons, so the five scores are a list. After the window, it sends the Meta template `ishyiga_conversation_satisfaction` (`en`) only when that template's stored status is `APPROVED`. The submitted template id is `1526919182610643`. Until Meta approves it, out-of-window requests are not sent.
+Inside the 24-hour WhatsApp window the assistant sends a list of five scores. Session reply buttons only allow three buttons, so the five scores are a list. After the window, it sends the approved Meta template `ishyiga_conversation_satisfaction` (`en`, id `1526919182610643`). A stored status of rejected, paused, or disabled stops that send. A missing local status row does not, because Meta has approved the template.
 
 One rating is stored per conversation. A second reply does not change it. Satisfaction percent is ratings of 4 and 5 divided by all stored ratings, times 100. Conversations that were asked and have no rating are counted separately as unanswered.
 

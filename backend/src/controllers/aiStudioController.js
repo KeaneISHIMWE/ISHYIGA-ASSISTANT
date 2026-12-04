@@ -3,7 +3,7 @@ const { findByPhone } = require("../models/customer");
 const studioModel = require("../models/studio");
 const aiStudio = require("../models/aiStudio");
 const { toCanonicalWhatsappDigits } = require("../services/contactRules");
-const { sendTextMessage } = require("../services/whatsappService");
+const { sendAuthenticationTemplate } = require("../services/whatsappService");
 const {
   signToken,
   verifyToken,
@@ -15,7 +15,6 @@ const {
   createOtpCode,
   assessOtp,
   withinCooldown,
-  sessionWindowOpen,
   OTP_TTL_MS,
 } = require("../services/aiStudio/otp");
 const {
@@ -30,8 +29,13 @@ const OPEN_ACCESS = true;
 
 const NEUTRAL =
   "If this WhatsApp number has conversations with the assistant, a verification code was sent. It expires in 5 minutes.";
-const WINDOW_CLOSED =
-  "WhatsApp will not deliver a code until you message Ishyiga Software. Open WhatsApp, send any message to +250 798 687 932, then request the code again.";
+function loginTemplateName() {
+  return process.env.LOGIN_TEMPLATE_NAME || "ishyiga_login_code";
+}
+
+function loginTemplateLanguage() {
+  return process.env.LOGIN_TEMPLATE_LANGUAGE || "en";
+}
 
 function pepper() {
   return env.studioJwtSecret || env.conversationsApiKey || "";
@@ -114,12 +118,6 @@ async function requestOtp(req, res) {
     return res.json({ ok: true, message: NEUTRAL });
   }
 
-  const lastCustomerMessageAt = await aiStudio.lastCustomerMessageAt(customer.id);
-  if (!sessionWindowOpen(lastCustomerMessageAt)) {
-    logger.info("AI Studio OTP skipped because the WhatsApp window is closed");
-    return res.status(409).json({ error: WINDOW_CLOSED });
-  }
-
   const latest = await aiStudio.latestOtp(customer.id);
   if (latest && !latest.verified_at && withinCooldown(latest.created_at)) {
     return res.status(429).json({ error: "Wait a minute before requesting another code." });
@@ -132,9 +130,11 @@ async function requestOtp(req, res) {
     otpHash: hashOtp(code, pepper()),
     expiresAt,
   });
-  const sent = await sendTextMessage({
+  const sent = await sendAuthenticationTemplate({
     to: customer.whatsapp_number || phone,
-    body: `New AI Studio code: ${code}. It expires in 5 minutes. Do not share it.`,
+    name: loginTemplateName(),
+    language: loginTemplateLanguage(),
+    code,
   });
   if (!sent.ok) {
     logger.error("AI Studio OTP was not delivered", { reason: sent.error || "send_failed" });

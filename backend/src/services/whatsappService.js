@@ -760,6 +760,32 @@ function satisfactionTemplatePayload(to, name, language) {
   };
 }
 
+function authenticationTemplatePayload(to, name, language, code) {
+  const otp = String(code || "");
+  return {
+    messaging_product: "whatsapp",
+    recipient_type: "individual",
+    to,
+    type: "template",
+    template: {
+      name,
+      language: { code: language },
+      components: [
+        {
+          type: "body",
+          parameters: [{ type: "text", text: otp }],
+        },
+        {
+          type: "button",
+          sub_type: "url",
+          index: "0",
+          parameters: [{ type: "text", text: otp }],
+        },
+      ],
+    },
+  };
+}
+
 async function sendSatisfactionList(options) {
   return sendCloudPayload({
     ...options,
@@ -777,6 +803,19 @@ async function sendSatisfactionTemplate(options) {
       options.language
     ),
     logLabel: "WhatsApp satisfaction template",
+  });
+}
+
+async function sendAuthenticationTemplate(options) {
+  return sendCloudPayload({
+    ...options,
+    payload: authenticationTemplatePayload(
+      options.to,
+      options.name,
+      options.language,
+      options.code
+    ),
+    logLabel: "WhatsApp authentication template",
   });
 }
 
@@ -823,6 +862,8 @@ module.exports = {
   sendCloudPayload,
   sendSatisfactionList,
   sendSatisfactionTemplate,
+  sendAuthenticationTemplate,
   satisfactionListPayload,
   satisfactionTemplatePayload,
+  authenticationTemplatePayload,
 };

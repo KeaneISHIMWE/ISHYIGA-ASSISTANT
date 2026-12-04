@@ -79,7 +79,7 @@ Learners open `/ai-studio` and sign in with the WhatsApp number already stored o
 
 They can read their own chats and correct an assistant reply. Personal notes stay on that person. General corrections wait for a Knowledge Studio administrator to approve them. Approved notes are added to later WhatsApp replies. Original chat messages are not edited.
 
-WhatsApp can deliver that code as a normal message only while the 24-hour customer-care window is open. If the last customer message is older than that, AI Studio does not send a code and tells the person to message +250 798 687 932 first. A cold login without that message needs an approved WhatsApp authentication template, which is not configured yet. If delivery fails, the screen says so and does not pretend the code was sent.
+The code is sent with the approved WhatsApp authentication template `ishyiga_login_code` (`en`), including when the 24-hour customer-care window is closed. If delivery fails, the screen says so and does not pretend the code was sent.
 
 ## Account database
 

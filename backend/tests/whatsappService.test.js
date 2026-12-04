@@ -7,6 +7,9 @@ const {
   processIncomingMessage,
   downloadWhatsAppMedia,
   sendTextMessage,
+  extractRating,
+  authenticationTemplatePayload,
+  satisfactionTemplatePayload,
   markReadAndShowTyping,
   classifyWhatsAppSendError,
   isRetryableSendResult,
@@ -486,5 +489,40 @@ describe("downloadWhatsAppMedia", () => {
 
     assert.equal(result.ok, false);
     assert.equal(result.error, "not_configured");
+  });
+});
+
+describe("approved WhatsApp templates", () => {
+  it("sends the login code in the authentication template body and copy button", () => {
+    const payload = authenticationTemplatePayload(
+      "250788000000",
+      "ishyiga_login_code",
+      "en",
+      "123456"
+    );
+    assert.equal(payload.template.name, "ishyiga_login_code");
+    assert.equal(payload.template.language.code, "en");
+    assert.equal(payload.template.components[0].parameters[0].text, "123456");
+    assert.equal(payload.template.components[1].sub_type, "url");
+    assert.equal(payload.template.components[1].parameters[0].text, "123456");
+  });
+
+  it("sends the rating template with its approved quick replies", () => {
+    const payload = satisfactionTemplatePayload(
+      "250788000000",
+      "ishyiga_conversation_satisfaction",
+      "en"
+    );
+    assert.equal(payload.template.name, "ishyiga_conversation_satisfaction");
+    assert.equal(payload.template.components, undefined);
+  });
+
+  it("reads a rating from an approved template button", () => {
+    const rating = extractRating({
+      type: "button",
+      button: { text: "4 Good", payload: "4 Good" },
+    });
+    assert.equal(rating.score, 4);
+    assert.equal(rating.source, "template");
   });
 });

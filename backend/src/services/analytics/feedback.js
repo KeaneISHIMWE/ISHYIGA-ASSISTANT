@@ -8,6 +8,18 @@ const {
 const { saveRating } = require("./store");
 
 const WINDOW_MS = 24 * 60 * 60 * 1000;
+const BLOCKED_TEMPLATE_STATUSES = new Set([
+  "REJECTED",
+  "PAUSED",
+  "DISABLED",
+  "PENDING_DELETION",
+]);
+
+function missingSchema(error) {
+  return /no such (table|column)|does not exist/i.test(
+    String(error && error.message ? error.message : "")
+  );
+}
 
 function templateName() {
   return process.env.SATISFACTION_TEMPLATE_NAME || "ishyiga_conversation_satisfaction";
@@ -53,18 +65,23 @@ async function requestFeedback(
     channel = "session";
     sent = await sendList({ to: whatsappNumber });
   } else {
-    const template = await query(
-      `
-        SELECT status FROM whatsapp_templates
-        WHERE name = $1 AND language = $2
-      `,
-      [templateName(), templateLanguage()]
-    );
-    const status = template.rows && template.rows[0] ? template.rows[0].status : null;
-    if (String(status || "").toUpperCase() !== "APPROVED") {
-      logger.info("Satisfaction template is not approved", {
-        status: status || "Not recorded",
-      });
+    let status = null;
+    try {
+      const template = await query(
+        `
+          SELECT status FROM whatsapp_templates
+          WHERE name = $1 AND language = $2
+        `,
+        [templateName(), templateLanguage()]
+      );
+      status = template.rows && template.rows[0] ? template.rows[0].status : null;
+    } catch (error) {
+      if (!missingSchema(error)) {
+        throw error;
+      }
+    }
+    if (BLOCKED_TEMPLATE_STATUSES.has(String(status || "").toUpperCase())) {
+      logger.info("Satisfaction template is not approved", { status });
       return { sent: false, reason: "template_not_approved" };
     }
     channel = "template";
